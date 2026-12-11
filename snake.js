@@ -4,7 +4,7 @@
 // Snake.exe — Player vs Clanker
 // You control the human snake. The clanker is an AI opponent.
 
-const readline = require('node:readline');
+import readline from 'node:readline';
 
 const WIDTH = 30;
 const HEIGHT = 16;
