@@ -259,5 +259,3 @@ function main() {
 }
 
 main();
-
-[executed on device: carsonswin10 (efc40a7f-928e-4d75-944a-36a1b066c9bf)]
