@@ -32,9 +32,14 @@ let timer = null;
 let quitting = false;
 let direction = 'right';
 let queuedDirection = 'right';
+let clankerMoveEvery = 2;
 
 const random = (max) => Math.floor(Math.random() * max);
 const delayForLevel = () => 500 - (level - 1) * 45;
+const clankerMistakeChance = () => 0.38 - (level - 1) * 0.037;
+const updateClankerDifficulty = () => {
+  clankerMoveEvery = level <= 3 ? 3 : level <= 7 ? 2 : 1;
+};
 const same = (a, b) => a.x === b.x && a.y === b.y;
 const inside = (p) => p.x >= 0 && p.x < WIDTH && p.y >= 0 && p.y < HEIGHT;
 const occupied = (p, snakes) => snakes.some((snake) => snake.some((part) => same(part, p)));
@@ -62,6 +67,7 @@ function resetGame() {
   queuedDirection = 'right';
   paused = false;
   gameOver = false;
+  updateClankerDifficulty();
   spawnFood();
 }
 
@@ -80,18 +86,24 @@ function chooseClankerMove() {
     next: { x: head.x + delta.x, y: head.y + delta.y },
   }));
 
-  // The clanker greedily approaches food, but avoids both snakes and walls.
-  options.sort((a, b) => {
+  // Keep only legal moves, then rank them by distance to food.
+  const safeOptions = options.filter((option) => {
+    const grows = food && same(option.next, food);
+    return canMove(clanker, option.next, player, grows);
+  });
+  if (!safeOptions.length) return null;
+
+  safeOptions.sort((a, b) => {
     const da = food ? Math.abs(a.next.x - food.x) + Math.abs(a.next.y - food.y) : 0;
     const db = food ? Math.abs(b.next.x - food.x) + Math.abs(b.next.y - food.y) : 0;
     return da - db;
   });
 
-  for (const option of options) {
-    const grows = food && same(option.next, food);
-    if (canMove(clanker, option.next, player, grows)) return option;
+  // Lower difficulties make the clanker occasionally choose a safe but silly move.
+  if (safeOptions.length > 1 && Math.random() < clankerMistakeChance()) {
+    return safeOptions[1 + random(safeOptions.length - 1)];
   }
-  return null;
+  return safeOptions[0];
 }
 
 function moveSnake(snake, next, grows) {
@@ -119,25 +131,28 @@ function step() {
     spawnFood();
   }
 
-  const clankerMove = chooseClankerMove();
-  if (clankerMove) {
-    const clankerGrows = food && same(clankerMove.next, food);
-    moveSnake(clanker, clankerMove.next, clankerGrows);
-    if (clankerGrows) {
-      clankerScore += 1;
-      spawnFood();
-    }
-  } else {
-    clankerDeaths += 1;
-    // A failed clanker gets rebooted at its starting side.
-    clanker = [
-      { x: WIDTH - 6, y: 3 },
-      { x: WIDTH - 5, y: 3 },
-      { x: WIDTH - 4, y: 3 },
-    ];
-  }
-
   tick += 1;
+
+  // At easier levels the clanker gets fewer turns than the human.
+  if (tick % clankerMoveEvery === 0) {
+    const clankerMove = chooseClankerMove();
+    if (clankerMove) {
+      const clankerGrows = food && same(clankerMove.next, food);
+      moveSnake(clanker, clankerMove.next, clankerGrows);
+      if (clankerGrows) {
+        clankerScore += 1;
+        spawnFood();
+      }
+    } else {
+      clankerDeaths += 1;
+      // A failed clanker gets rebooted at its starting side.
+      clanker = [
+        { x: WIDTH - 6, y: 3 },
+        { x: WIDTH - 5, y: 3 },
+        { x: WIDTH - 4, y: 3 },
+      ];
+    }
+  }
   if (!food) gameOver = true;
 }
 
@@ -225,9 +240,11 @@ function onKeypress(input, key = {}) {
     }
   } else if (name === '+' || name === '=' ) {
     level = Math.min(MAX_LEVEL, level + 1);
+    updateClankerDifficulty();
     restartTimer();
   } else if (name === '-' || name === '_') {
     level = Math.max(MIN_LEVEL, level - 1);
+    updateClankerDifficulty();
     restartTimer();
   } else if (name === 'p') {
     paused = !paused;
