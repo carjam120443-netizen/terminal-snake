@@ -1,117 +1,187 @@
 #!/usr/bin/env node
 'use strict';
 
-// Snake.exe — Clanker Edition
-// Autopilot snake with adjustable difficulty and terminal controls.
+// Snake.exe — Player vs Clanker
+// You control the human snake. The clanker is an AI opponent.
 
 const readline = require('node:readline');
 
-const WIDTH = 24;
-const HEIGHT = 12;
+const WIDTH = 30;
+const HEIGHT = 16;
 const MIN_LEVEL = 1;
 const MAX_LEVEL = 10;
+const DIRECTIONS = {
+  up: { x: 0, y: -1 },
+  down: { x: 0, y: 1 },
+  left: { x: -1, y: 0 },
+  right: { x: 1, y: 0 },
+};
 
-let snake;
+let player;
+let clanker;
 let food;
-let score = 0;
+let playerScore = 0;
+let clankerScore = 0;
+let playerDeaths = 0;
+let clankerDeaths = 0;
 let tick = 0;
 let level = 5;
 let paused = false;
-let timer = null;
 let gameOver = false;
+let timer = null;
 let quitting = false;
+let direction = 'right';
+let queuedDirection = 'right';
 
 const random = (max) => Math.floor(Math.random() * max);
 const delayForLevel = () => 500 - (level - 1) * 45;
+const same = (a, b) => a.x === b.x && a.y === b.y;
+const inside = (p) => p.x >= 0 && p.x < WIDTH && p.y >= 0 && p.y < HEIGHT;
+const occupied = (p, snakes) => snakes.some((snake) => snake.some((part) => same(part, p)));
 
 function spawnFood() {
   const empty = [];
   for (let y = 0; y < HEIGHT; y += 1) {
     for (let x = 0; x < WIDTH; x += 1) {
-      if (!snake.some((part) => part.x === x && part.y === y)) empty.push({ x, y });
+      const p = { x, y };
+      if (!occupied(p, [player, clanker])) empty.push(p);
     }
   }
   food = empty.length ? empty[random(empty.length)] : null;
 }
 
 function resetGame() {
-  snake = [{ x: 5, y: 5 }, { x: 4, y: 5 }, { x: 3, y: 5 }];
-  score = 0;
+  player = [{ x: 5, y: 12 }, { x: 4, y: 12 }, { x: 3, y: 12 }];
+  clanker = [{ x: WIDTH - 6, y: 3 }, { x: WIDTH - 5, y: 3 }, { x: WIDTH - 4, y: 3 }];
+  playerScore = 0;
+  clankerScore = 0;
+  playerDeaths = 0;
+  clankerDeaths = 0;
   tick = 0;
+  direction = 'right';
+  queuedDirection = 'right';
   paused = false;
   gameOver = false;
   spawnFood();
 }
 
-function chooseNextHead() {
-  const head = snake[0];
-  if (!food) return null;
+function canMove(snake, next, otherSnake, willGrow) {
+  if (!inside(next)) return false;
+  const ownBody = willGrow ? snake : snake.slice(0, -1);
+  const otherBody = otherSnake;
+  return !ownBody.some((part) => same(part, next)) &&
+    !otherBody.some((part) => same(part, next));
+}
 
-  const directions = [
-    { x: 1, y: 0 },
-    { x: -1, y: 0 },
-    { x: 0, y: 1 },
-    { x: 0, y: -1 },
-  ];
+function chooseClankerMove() {
+  const head = clanker[0];
+  const options = Object.entries(DIRECTIONS).map(([name, delta]) => ({
+    name,
+    next: { x: head.x + delta.x, y: head.y + delta.y },
+  }));
 
-  // Prefer moves that get closer to food, but never walk into a wall or body.
-  directions.sort((a, b) => {
-    const da = Math.abs(head.x + a.x - food.x) + Math.abs(head.y + a.y - food.y);
-    const db = Math.abs(head.x + b.x - food.x) + Math.abs(head.y + b.y - food.y);
+  // The clanker greedily approaches food, but avoids both snakes and walls.
+  options.sort((a, b) => {
+    const da = food ? Math.abs(a.next.x - food.x) + Math.abs(a.next.y - food.y) : 0;
+    const db = food ? Math.abs(b.next.x - food.x) + Math.abs(b.next.y - food.y) : 0;
     return da - db;
   });
 
-  for (const direction of directions) {
-    const next = { x: head.x + direction.x, y: head.y + direction.y };
-    if (next.x < 0 || next.x >= WIDTH || next.y < 0 || next.y >= HEIGHT) continue;
-
-    const eating = next.x === food.x && next.y === food.y;
-    const bodyToCheck = eating ? snake : snake.slice(0, -1);
-    if (!bodyToCheck.some((part) => part.x === next.x && part.y === next.y)) return next;
+  for (const option of options) {
+    const grows = food && same(option.next, food);
+    if (canMove(clanker, option.next, player, grows)) return option;
   }
   return null;
 }
 
+function moveSnake(snake, next, grows) {
+  snake.unshift(next);
+  if (!grows) snake.pop();
+}
+
 function step() {
   if (gameOver || paused) return;
-  const next = chooseNextHead();
 
-  if (!next) {
+  direction = queuedDirection;
+  const playerDelta = DIRECTIONS[direction];
+  const playerNext = { x: player[0].x + playerDelta.x, y: player[0].y + playerDelta.y };
+  const playerGrows = food && same(playerNext, food);
+
+  if (!canMove(player, playerNext, clanker, playerGrows)) {
+    playerDeaths += 1;
     gameOver = true;
     return;
   }
 
-  snake.unshift(next);
-  if (food && next.x === food.x && next.y === food.y) {
-    score += 1;
+  moveSnake(player, playerNext, playerGrows);
+  if (playerGrows) {
+    playerScore += 1;
     spawnFood();
-    if (!food) gameOver = true;
-  } else {
-    snake.pop();
   }
+
+  const clankerMove = chooseClankerMove();
+  if (clankerMove) {
+    const clankerGrows = food && same(clankerMove.next, food);
+    moveSnake(clanker, clankerMove.next, clankerGrows);
+    if (clankerGrows) {
+      clankerScore += 1;
+      spawnFood();
+    }
+  } else {
+    clankerDeaths += 1;
+    // A failed clanker gets rebooted at its starting side.
+    clanker = [
+      { x: WIDTH - 6, y: 3 },
+      { x: WIDTH - 5, y: 3 },
+      { x: WIDTH - 4, y: 3 },
+    ];
+  }
+
   tick += 1;
+  if (!food) gameOver = true;
 }
 
 function draw() {
   const cells = Array.from({ length: HEIGHT }, () => Array(WIDTH).fill(' '));
   if (food) cells[food.y][food.x] = '●';
-  snake.forEach((part, index) => {
+
+  clanker.forEach((part, index) => {
+    cells[part.y][part.x] = index === 0 ? 'C' : 'c';
+  });
+  player.forEach((part, index) => {
     cells[part.y][part.x] = index === 0 ? '@' : 'o';
   });
 
   const bar = '█'.repeat(level) + '░'.repeat(MAX_LEVEL - level);
-  const status = gameOver ? 'GAME OVER' : paused ? 'PAUSED' : score >= 15 ? 'CLANKER IN SHAMBLES' : 'HUNTING';
+  const status = gameOver
+    ? 'YOU CRASHED'
+    : paused
+      ? 'PAUSED'
+      : playerScore > clankerScore
+        ? 'HUMAN LEADING'
+        : clankerScore > playerScore
+          ? 'CLANKER LEADING'
+          : 'TIED';
+
   let output = '\x1b[2J\x1b[H';
-  output += '  S N A K E . E X E   //   CLANKER EDITION\n';
-  output += `  AUTOPILOT: ON   |   STATUS: ${status}\n`;
-  output += `  SCORE: ${score}   LENGTH: ${snake.length}   TICK: ${tick}\n`;
-  output += `  DIFFICULTY: [${bar}] ${level}/${MAX_LEVEL}  (${delayForLevel()}ms per move)\n`;
-  output += `  +${'-'.repeat(WIDTH)}+\n`;
-  for (const row of cells) output += `  |${row.join('')}|\n`;
-  output += `  +${'-'.repeat(WIDTH)}+\n`;
-  output += '  @ = snake   o = tail   ● = food\n';
-  output += '  [↑/+]=faster  [↓/-]=slower  [P]=pause  [R]=reset  [Q]=quit\n';
-  if (gameOver) output += '  The clanker crashed. Press R to run it back or Q to quit.\n';
+  output += '  S N A K E . E X E   //   HUMAN VS CLANKER\n';
+  output += '  STATUS: ' + status + '\n';
+  output += '  YOU: ' + playerScore + '   CLANKER: ' + clankerScore +
+    '   TICK: ' + tick + '\n';
+  output += '  YOU LENGTH: ' + player.length + '   CLANKER LENGTH: ' + clanker.length +
+    '   CLANKER REBOOTS: ' + clankerDeaths + '\n';
+  output += '  DIFFICULTY: [' + bar + '] ' + level + '/' + MAX_LEVEL +
+    '  (' + delayForLevel() + 'ms per move)\n';
+  output += '  +' + '-'.repeat(WIDTH) + '+\n';
+  for (const row of cells) output += '  |' + row.join('') + '|\n';
+  output += '  +' + '-'.repeat(WIDTH) + '+\n';
+  output += '  @/o = YOU   C/c = CLANKER   ● = FOOD\n';
+  output += '  MOVE: arrows or WASD   [P] pause   [R] reset   [Q] quit\n';
+  output += '  [↑/+]=faster   [↓/-]=slower\n';
+  if (gameOver) {
+    output += '  YOU HIT SOMETHING. Press R to rematch or Q to quit.\n';
+    output += '  FINAL: YOU ' + playerScore + ' - ' + clankerScore + ' CLANKER\n';
+  }
   process.stdout.write(output);
 }
 
@@ -129,29 +199,41 @@ function quit() {
   if (timer) clearInterval(timer);
   if (process.stdin.isTTY) process.stdin.setRawMode(false);
   process.stdin.pause();
-  process.stdout.write(`\nCLANKER SESSION ENDED. FINAL SCORE: ${score}\n`);
+  process.stdout.write('\nMATCH ENDED. YOU: ' + playerScore +
+    ' | CLANKER: ' + clankerScore + '\n');
   process.exit(0);
 }
 
-function onKeypress(_input, key = {}) {
-  const name = key.name || _input;
+function onKeypress(input, key = {}) {
+  const name = key.name || input;
   if (key.ctrl && name === 'c') return quit();
   if (name === 'q') return quit();
 
-  let speedChanged = false;
-  if (name === 'up' || name === '+' || name === '=') {
+  const requested = ({
+    up: 'up', w: 'up',
+    down: 'down', s: 'down',
+    left: 'left', a: 'left',
+    right: 'right', d: 'right',
+  })[name];
+
+  if (requested) {
+    const current = DIRECTIONS[direction];
+    const next = DIRECTIONS[requested];
+    // No instant 180-degree turns into your own neck.
+    if (!(current.x + next.x === 0 && current.y + next.y === 0)) {
+      queuedDirection = requested;
+    }
+  } else if (name === '+' || name === '=' ) {
     level = Math.min(MAX_LEVEL, level + 1);
-    speedChanged = true;
-  } else if (name === 'down' || name === '-' || name === '_') {
+    restartTimer();
+  } else if (name === '-' || name === '_') {
     level = Math.max(MIN_LEVEL, level - 1);
-    speedChanged = true;
+    restartTimer();
   } else if (name === 'p') {
     paused = !paused;
   } else if (name === 'r') {
     resetGame();
   }
-
-  if (speedChanged) restartTimer();
   draw();
 }
 
@@ -167,7 +249,6 @@ function main() {
   process.stdin.setRawMode(true);
   process.stdin.resume();
   process.stdin.on('keypress', onKeypress);
-
   process.on('SIGINT', quit);
   process.on('exit', () => {
     if (process.stdin.isTTY) process.stdin.setRawMode(false);
@@ -178,3 +259,5 @@ function main() {
 }
 
 main();
+
+[executed on device: carsonswin10 (efc40a7f-928e-4d75-944a-36a1b066c9bf)]
